@@ -178,6 +178,7 @@ void PickMyLootPlugin::ResetSession() {
     m_phase = Phase::Idle;
     m_targetId = 0;
     m_reaimCount = 0;
+    m_probeIdx = 0;
     m_lastAction = 0;
     m_lastClick = 0;
     m_lastClickedId = 0;
@@ -197,6 +198,7 @@ void PickMyLootPlugin::FinishClick(unsigned long long now) {
     ReleaseButton();
     m_pickBusy.MarkBusy(750);
     m_busyMarked = true;
+    m_lastAction = now;
     m_lastClick = now;
     m_lastClickedId = m_targetId;
     m_lastClickedAt = now;
@@ -216,6 +218,7 @@ void PickMyLootPlugin::FinishClick(unsigned long long now) {
     m_phase = Phase::Idle;
     m_targetId = 0;
     m_reaimCount = 0;
+    m_probeIdx = 0;
     m_state = State::Clicked;
 }
 
@@ -225,6 +228,7 @@ void PickMyLootPlugin::StopPicking(State s, unsigned long long now) {
     m_phase = Phase::Idle;
     m_targetId = 0;
     m_reaimCount = 0;
+    m_probeIdx = 0;
     if (m_busyMarked) {
         m_pickBusy.MarkIdle();
         m_busyMarked = false;
@@ -259,13 +263,15 @@ void PickMyLootPlugin::LearnFromFrame(const PickMyLoot::LootFrame& frame, unsign
 }
 
 namespace {
-// PoE pushes ground item labels upward when multiple items drop near each
-// other. Try the configured click height first, then sweep upward/downward on
-// consecutive retries so stacked labels are still hit cleanly.
-int ClickOffsetForAttempt(int baseOffsetY, int attempt) {
-    static constexpr int kDeltas[] = {0, 22, 44, -14, 66, 0};
-    const int idx = std::clamp(attempt, 0, static_cast<int>(std::size(kDeltas)) - 1);
-    return std::max(0, baseOffsetY + kDeltas[idx]);
+// PoE pushes ground item labels vertically when multiple items drop near each
+// other. Probe these vertical offsets without clicking until the game confirms
+// (via Targetable::IsTargetedByPlayer) that the cursor is over a wanted label.
+inline constexpr int kProbeDeltas[] = {0, 24, 48, -18, 72, 96, -36};
+inline constexpr int kProbeCount = static_cast<int>(std::size(kProbeDeltas));
+
+int ProbeOffsetY(int baseOffsetY, int probeIdx) {
+    const int idx = std::clamp(probeIdx, 0, kProbeCount - 1);
+    return std::max(0, baseOffsetY + kProbeDeltas[idx]);
 }
 
 bool ProjectClickable(const PluginSDK::Context* ctx, const PluginSDK::ScreenSize& disp,
@@ -325,8 +331,9 @@ void PickMyLootPlugin::FrameTick() {
         return;
     }
 
-    // Complete an armed hover on exact hoverSettleMs timing (instead of waiting
-    // a full actionIntervalMs), re-aiming if the camera drifted while hovering.
+    // Complete an armed hover: verify with Targetable::IsTargetedByPlayer that
+    // the cursor is actually over a wanted label before clicking, and silently
+    // probe vertical offsets when stacked labels push the target off-center.
     if (m_phase == Phase::Armed) {
         if (m_settings.gatePanelOpen && m_worker.PanelOpen(now)) { StopPicking(State::PanelOpen, now); return; }
         if (m_settings.pauseWhileUserClicks && !m_buttonDown && PfInput::IsKeyDown(VK_LBUTTON) &&
@@ -334,7 +341,9 @@ void PickMyLootPlugin::FrameTick() {
             StopPicking(State::UserClicking, now);
             return;
         }
-        if (now - m_armTime < static_cast<unsigned long long>(m_settings.hoverSettleMs)) return;
+        const unsigned long long settleMs =
+            std::max(static_cast<unsigned long long>(m_settings.hoverSettleMs), kProbeSettleMinMs);
+        if (now - m_armTime < settleMs) return;
 
         const std::shared_ptr<const PickMyLoot::LootFrame> latest = m_worker.Latest();
         if (latest && latest->inGame && latest->itemsScanned && latest->areaCounter == m_areaCounter)
@@ -358,6 +367,7 @@ void PickMyLootPlugin::FrameTick() {
             m_phase = Phase::Idle;
             m_targetId = 0;
             m_reaimCount = 0;
+            m_probeIdx = 0;
             return;
         }
 
@@ -367,20 +377,19 @@ void PickMyLootPlugin::FrameTick() {
             m_phase = Phase::Idle;
             m_targetId = 0;
             m_reaimCount = 0;
+            m_probeIdx = 0;
             return;
         }
 
-        const auto attIt = m_attempts.find(armedTarget->id);
-        const int attempt = attIt != m_attempts.end() ? attIt->second : 0;
         const int clickX = static_cast<int>(std::lround(sx));
         const int clickY =
-            std::max(0, static_cast<int>(std::lround(sy)) - ClickOffsetForAttempt(m_settings.labelClickOffsetY, attempt));
+            std::max(0, static_cast<int>(std::lround(sy)) - ProbeOffsetY(m_settings.labelClickOffsetY, m_probeIdx));
         const HWND wnd = ctx()->Game.GetGameWindow();
 
         // If the character/camera moved while hovering, re-aim first so the game
-        // actually highlights the label before the click lands.
+        // actually highlights the label before checking hover or clicking.
         if ((std::abs(clickX - m_armedX) > kReaimDriftPx || std::abs(clickY - m_armedY) > kReaimDriftPx) &&
-            m_reaimCount < kMaxReaims && m_settings.hoverSettleMs > 0) {
+            m_reaimCount < kMaxReaims) {
             PfInput::MoveCursorClient(wnd, clickX, clickY);
             m_pickBusy.MarkBusy(750);
             m_armedX = clickX;
@@ -393,9 +402,75 @@ void PickMyLootPlugin::FrameTick() {
             return;
         }
 
-        m_armedDist = armedTarget->distance;
-        m_armedGridX = armedTarget->gridX;
-        m_armedGridY = armedTarget->gridY;
+        // Check what ground item (if any) the game currently highlights under
+        // the cursor so we never click an unwanted item in a dense loot pile.
+        const PickMyLoot::GroundItem* clickTarget = nullptr;
+        bool unwantedHovered = false;
+        bool targetHasValidComp = false;
+
+        if (armedTarget->targetableAddr != 0) {
+            const PluginSDK::Targetable t = ctx()->Components.ReadTargetable(armedTarget->targetableAddr);
+            if (t.Valid) {
+                targetHasValidComp = true;
+                if (t.IsTargetedByPlayer) {
+                    m_seenTargetableHover = true;
+                    clickTarget = armedTarget;
+                }
+            }
+        }
+        if (!clickTarget && m_frame) {
+            for (const auto& g : m_frame->items) {
+                if (g.id == armedTarget->id || g.targetableAddr == 0) continue;
+                const PluginSDK::Targetable t = ctx()->Components.ReadTargetable(g.targetableAddr);
+                if (!t.Valid || !t.IsTargetedByPlayer) continue;
+                m_seenTargetableHover = true;
+                if (g.wanted && !m_skipped.count(g.id)) {
+                    clickTarget = &g;
+                } else {
+                    unwantedHovered = true;
+                }
+                break;
+            }
+        }
+
+        if (!clickTarget) {
+            const bool mustVerify = unwantedHovered || (m_seenTargetableHover && targetHasValidComp);
+            if (mustVerify) {
+                if (m_probeIdx + 1 < kProbeCount) {
+                    ++m_probeIdx;
+                    const int nextY = std::max(
+                        0, static_cast<int>(std::lround(sy)) - ProbeOffsetY(m_settings.labelClickOffsetY, m_probeIdx));
+                    PfInput::MoveCursorClient(wnd, clickX, nextY);
+                    m_pickBusy.MarkBusy(750);
+                    m_armedX = clickX;
+                    m_armedY = nextY;
+                    m_armTime = now;
+                    m_reaimCount = 0;
+                    return;
+                }
+                // Exhausted all probe offsets without landing on any wanted item
+                // (label hidden by loot filter or buried in pile): count one
+                // failed attempt without blind-clicking a wrong item.
+                if (++m_attempts[armedTarget->id] >= kMaxAttemptsPerItem) {
+                    m_skipped.insert(armedTarget->id);
+                    m_skippedPos[armedTarget->id] = {armedTarget->gridX, armedTarget->gridY};
+                }
+                m_lastAction = now;
+                m_phase = Phase::Idle;
+                m_targetId = 0;
+                m_reaimCount = 0;
+                m_probeIdx = 0;
+                return;
+            }
+            // Fallback before IsTargetedByPlayer has been observed on this host:
+            // click at the base offset (never when an unwanted item is hovered).
+            clickTarget = armedTarget;
+        }
+
+        m_targetId = clickTarget->id;
+        m_armedDist = clickTarget->distance;
+        m_armedGridX = clickTarget->gridX;
+        m_armedGridY = clickTarget->gridY;
         PfInput::LeftDownClient(wnd, clickX, clickY);
         m_buttonDown = true;
         m_pressTime = now;
@@ -462,12 +537,15 @@ void PickMyLootPlugin::FrameTick() {
 
     LearnFromFrame(*frame, now);
 
-    // Track outcome of the most recent click once a snapshot taken after it arrives:
-    //  - If the item vanished, pickup succeeded: un-skip nearby items whose labels
-    //    may now have collapsed back down (and this proves inventory is not full).
-    //  - If the player is actively walking closer to it, extend the retry delay
-    //    and refund the attempt so far items are never skipped mid-walk.
-    if (m_lastClickedId != 0 && frame->timeMs > m_lastClick) {
+    // Wait for a post-click snapshot and let the character finish walking to
+    // the item we just clicked before switching to another item in a pile.
+    // Switching targets mid-walk interrupts pickup and ping-pongs between items
+    // until they hit kMaxAttemptsPerItem and stop getting picked up.
+    if (m_lastClickedId != 0) {
+        if (frame->timeMs <= m_lastClick) {
+            m_state = State::Cooldown;
+            return;
+        }
         const PickMyLoot::GroundItem* lastItem = nullptr;
         for (const auto& g : frame->items) {
             if (g.id == m_lastClickedId) {
@@ -492,17 +570,24 @@ void PickMyLootPlugin::FrameTick() {
                 }
             }
             m_lastClickedId = 0;
-        } else if (lastItem->distance + 3.0f < m_lastClickTargetDist &&
-                   now - m_lastClickStartedAt < kWalkProgressMaxMs) {
-            m_lastClickTargetDist = lastItem->distance;
-            m_lastClickedAt = now;
-            if (!m_lastClickMadeProgress) {
-                m_lastClickMadeProgress = true;
-                auto attIt = m_attempts.find(m_lastClickedId);
-                if (attIt != m_attempts.end() && attIt->second > 0) --attIt->second;
-                m_skipped.erase(m_lastClickedId);
-                m_skippedPos.erase(m_lastClickedId);
+        } else {
+            if (lastItem->distance + 2.0f < m_lastClickTargetDist &&
+                now - m_lastClickStartedAt < kWalkProgressMaxMs) {
+                m_lastClickTargetDist = lastItem->distance;
+                m_lastClickedAt = now;
+                if (!m_lastClickMadeProgress) {
+                    m_lastClickMadeProgress = true;
+                    auto attIt = m_attempts.find(m_lastClickedId);
+                    if (attIt != m_attempts.end() && attIt->second > 0) --attIt->second;
+                    m_skipped.erase(m_lastClickedId);
+                    m_skippedPos.erase(m_lastClickedId);
+                }
             }
+            if (!m_skipped.count(m_lastClickedId) && now - m_lastClickedAt < kSameItemRetryDelayMs) {
+                m_state = State::Cooldown;
+                return;
+            }
+            if (m_skipped.count(m_lastClickedId)) m_lastClickedId = 0;
         }
     }
 
@@ -511,7 +596,6 @@ void PickMyLootPlugin::FrameTick() {
     // (one matrix multiply per candidate, no entity read).
     const PickMyLoot::GroundItem* target = nullptr;
     float targetX = 0.f, targetY = 0.f;
-    bool waitingOnLastClicked = false;
     m_wantedVisible = 0;
     for (const auto& g : frame->items) {
         if (!g.wanted) continue;
@@ -520,28 +604,18 @@ void PickMyLootPlugin::FrameTick() {
         if (!ProjectClickable(ctx(), disp, g, sx, sy)) continue;
         ++m_wantedVisible;
         if (target) continue;
-        if (g.id == m_lastClickedId && now - m_lastClickedAt < kSameItemRetryDelayMs) {
-            waitingOnLastClicked = true;
-            continue;
-        }
         target = &g;
         targetX = sx;
         targetY = sy;
     }
     if (!target) {
-        if (waitingOnLastClicked) {
-            m_state = State::Cooldown;
-            return;
-        }
         StopPicking(State::NoTarget, now);
         return;
     }
 
-    const auto attIt = m_attempts.find(target->id);
-    const int attempt = attIt != m_attempts.end() ? attIt->second : 0;
     const int clickX = static_cast<int>(std::lround(targetX));
     const int clickY =
-        std::max(0, static_cast<int>(std::lround(targetY)) - ClickOffsetForAttempt(m_settings.labelClickOffsetY, attempt));
+        std::max(0, static_cast<int>(std::lround(targetY)) - ProbeOffsetY(m_settings.labelClickOffsetY, 0));
     const HWND wnd = ctx()->Game.GetGameWindow();
 
     m_restorePending = false;
@@ -555,8 +629,12 @@ void PickMyLootPlugin::FrameTick() {
     m_armedGridX = target->gridX;
     m_armedGridY = target->gridY;
     m_reaimCount = 0;
+    m_probeIdx = 0;
 
-    if (m_settings.hoverSettleMs > 0) {
+    // Always hover-verify when hoverSettleMs > 0 or when multiple items are in
+    // range (a pile of drops) so we never blind-click the wrong item.
+    const bool useHoverVerify = m_settings.hoverSettleMs > 0 || frame->items.size() > 1 || m_seenTargetableHover;
+    if (useHoverVerify) {
         PfInput::MoveCursorClient(wnd, clickX, clickY);
         m_armTime = now;
         m_phase = Phase::Armed;
@@ -575,8 +653,8 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) { delete p; }
 
 // Plugin info: the host checks it before CreatePlugin; the publish tool reads it.
 POEFIXER_PLUGIN_INFO(
-    "PickMyLoot",
-    "Pick My Loot",
-    "1.3.0",
-    "Omer Faruk ARPA, POEFixer",
+    "PickMyLootPlus",
+    "Pick My Loot Plus",
+    "1.3.1",
+    "Omer Faruk ARPA, POEFixer, kokochan7",
     "Picks up ticked ground items, Rare/Unique items by rarity, or anything above a price you set, nearest first, using POEFixer prices; pauses on panels, enemies, town or menu.")

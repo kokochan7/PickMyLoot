@@ -142,7 +142,7 @@ void PickMyLootPlugin::DrawSettings() {
         }
     }
 
-    ImGui::PushID("PickMyLootSettings");
+    ImGui::PushID("PickMyLootPlusSettings");
     DrawHeader();
     ImGui::Spacing();
     DrawSectionWhatToPick();
