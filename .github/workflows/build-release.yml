@@ -37,7 +37,7 @@ jobs:
         run: |
           msbuild PickMyLoot.sln /p:Configuration=Release /p:Platform=x64 /m /nologo /v:minimal
 
-      - name: Package PickMyLoot.zip
+      - name: Package PickMyLootPlus.zip
         id: pack
         shell: pwsh
         run: |
@@ -45,7 +45,7 @@ jobs:
           import os, re, zipfile
           from pathlib import Path
 
-          dll = Path('x64/Release/Plugins/PickMyLoot/PickMyLoot.dll')
+          dll = Path('x64/Release/Plugins/PickMyLootPlus/PickMyLootPlus.dll')
           assert dll.is_file(), f'Missing built DLL: {dll}'
 
           cpp = Path('Plugins/PickMyLoot/src/PickMyLoot.cpp').read_text(encoding='utf-8')
@@ -53,27 +53,27 @@ jobs:
           assert m, 'Could not parse version from POEFIXER_PLUGIN_INFO'
           version = m.group(1)
 
-          out_zip = Path('PickMyLoot.zip')
+          out_zip = Path('PickMyLootPlus.zip')
           with zipfile.ZipFile(out_zip, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
-              zf.write(dll, 'Plugins/PickMyLoot/PickMyLoot.dll')
+              zf.write(dll, 'Plugins/PickMyLootPlus/PickMyLootPlus.dll')
               for jf in sorted(Path('Plugins/PickMyLoot/lang').glob('*.json')):
-                  zf.write(jf, f'Plugins/PickMyLoot/lang/{jf.name}')
+                  zf.write(jf, f'Plugins/PickMyLootPlus/lang/{jf.name}')
 
           with zipfile.ZipFile(out_zip, 'r') as zf:
               names = zf.namelist()
               print('Packaged entries:', names)
-              assert 'Plugins/PickMyLoot/PickMyLoot.dll' in names
-              assert 'Plugins/PickMyLoot/lang/en.json' in names
+              assert 'Plugins/PickMyLootPlus/PickMyLootPlus.dll' in names
+              assert 'Plugins/PickMyLootPlus/lang/en.json' in names
 
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
               f.write(f'version={version}\n')
           '@ | python -
 
-      - name: Upload PickMyLoot.zip artifact
+      - name: Upload PickMyLootPlus.zip artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PickMyLoot-v${{ steps.pack.outputs.version }}
-          path: PickMyLoot.zip
+          name: PickMyLootPlus-v${{ steps.pack.outputs.version }}
+          path: PickMyLootPlus.zip
           if-no-files-found: error
 
       - name: Publish GitHub Release
@@ -86,19 +86,21 @@ jobs:
         shell: pwsh
         run: |
           $tag = "v$env:VERSION"
-          $title = "Pick My Loot $env:VERSION"
+          $title = "Pick My Loot Plus $env:VERSION"
           $notes = @"
-          Pick My Loot $env:VERSION
+          Pick My Loot Plus $env:VERSION
 
-          - Added configurable minimum rarity pickup (Off / Rare & Unique / Unique only, default: Rare & Unique).
-          - Improved pickup reliability: non-blocking held click (25 ms), exact hover-settle timing with camera-drift re-aiming, walking-progress tracking, vertical label-offset retry sweep, nearby un-skip on pickup success, distance-first scanning, live screen projection, and relaxed PanelGate staleness.
+          - Standalone plugin ID (PickMyLootPlus) so it can be installed directly via POEFixer Plugins -> Plugin Manager -> Add from GitHub without conflicting with the built-in PickMyLoot entry.
+          - Configurable minimum rarity pickup (Off / Rare & Unique / Unique only, default: Rare & Unique).
+          - Complete PoE 2 rune catalog (all Lesser / base / Greater / Perfect tiers including Greater Storm Rune).
+          - Accurate dense-pile picking: Targetable hover verification before clicking, silent vertical label probing, non-blocking held click, walking-progress tracking, and non-ping-pong pile pacing.
 
-          Install / update via POEFixer Plugins -> Plugin Manager / Add from GitHub, or extract PickMyLoot.zip into your POEFixer folder.
+          Install / update via POEFixer Plugins -> Plugin Manager -> Add from GitHub (https://github.com/kokochan7/PickMyLoot), or extract PickMyLootPlus.zip into your POEFixer folder.
           "@
           gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag PickMyLoot.zip --clobber --repo $env:GITHUB_REPOSITORY
+            gh release upload $tag PickMyLootPlus.zip --clobber --repo $env:GITHUB_REPOSITORY
             gh release edit $tag --title $title --notes $notes --repo $env:GITHUB_REPOSITORY
           } else {
-            gh release create $tag PickMyLoot.zip --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title $title --notes $notes
+            gh release create $tag PickMyLootPlus.zip --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title $title --notes $notes
           }
