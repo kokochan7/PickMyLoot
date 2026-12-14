@@ -93,9 +93,10 @@ private:
     void DrawSectionDisplay();
     void DrawSectionDiagnostics();
 
-    static constexpr unsigned long long kSameItemRetryDelayMs = 600;
+    static constexpr unsigned long long kSameItemRetryDelayMs = 650;
     static constexpr unsigned long long kWalkProgressMaxMs = 2400;
     static constexpr unsigned long long kClickHoldMs = 25;
+    static constexpr unsigned long long kProbeSettleMinMs = 45;
     static constexpr unsigned long long kRestoreDelayMs = 80;
     static constexpr int kMaxAttemptsPerItem = 6;
     static constexpr int kReaimDriftPx = 8;
@@ -133,6 +134,8 @@ private:
     int      m_armedX = 0;
     int      m_armedY = 0;
     int      m_reaimCount = 0;
+    int      m_probeIdx = 0;
+    bool     m_seenTargetableHover = false;
     float    m_armedDist = 0.f;
     float    m_armedGridX = 0.f;
     float    m_armedGridY = 0.f;

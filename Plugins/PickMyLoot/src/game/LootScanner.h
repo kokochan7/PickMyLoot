@@ -63,6 +63,7 @@ public:
             GroundItem g;
             g.id = e.Id;
             g.address = e.Address;
+            g.targetableAddr = e.Components.Targetable;
             g.gridX = e.GridPositionX;
             g.gridY = e.GridPositionY;
             g.worldX = e.WorldX;

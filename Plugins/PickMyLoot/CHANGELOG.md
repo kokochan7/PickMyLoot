@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.1
+
+- Added all missing Lesser / base / Greater PoE 2 runes (including **Greater Storm Rune**) to the Runes catalog, and made price-category matching case-insensitive with slug aliases (`rune`/`runes`/`socketables`, etc.).
+- Fixed wrong-item clicks and stalls on dense drop piles:
+  - Verified the hovered ground item via `Targetable::IsTargetedByPlayer` before clicking: refuses to click when an unwanted item is under the cursor and silently probes vertical label offsets (`+0, +24, +48, -18, +72, +96, -36 px`) until a wanted label is highlighted.
+  - Waits for a post-click scan and lets the character finish walking to the clicked item instead of ping-ponging between items in a pile until they get skipped.
+
 ## 1.3.0
 
 - Added configurable minimum rarity pickup (`Off` / `Rare & Unique` / `Unique only`, defaulting to `Rare & Unique`) under **What to pick**, reading item rarity directly from the POEFixer SDK.

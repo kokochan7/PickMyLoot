@@ -37,30 +37,6 @@ inline constexpr int kCategoryCount = static_cast<int>(Category::Count);
 
 // The categories' names are texts of the settings tab (ui/SettingsUi.cpp, CategoryText).
 
-// The host price service's category id (the poe2scout category) -> ours.
-// Returns Count for categories that are not stackable loot (unique items).
-inline Category CategoryFromPriceCategory(const std::string& a) {
-    if (a == "currency")           return Category::Currency;
-    if (a == "essences")           return Category::Essence;
-    if (a == "runes")              return Category::Rune;
-    if (a == "ultimatum")          return Category::SoulCore;
-    if (a == "expedition")         return Category::Expedition;
-    if (a == "ritual")             return Category::Ritual;
-    if (a == "vaultkeys")          return Category::VaultKey;
-    if (a == "breach")             return Category::Catalyst;
-    if (a == "abyss")              return Category::Abyss;
-    if (a == "uncutgems")          return Category::UncutGem;
-    if (a == "lineagesupportgems") return Category::LineageGem;
-    if (a == "delirium")           return Category::Delirium;
-    if (a == "incursion")          return Category::Incursion;
-    if (a == "idol")               return Category::Idol;
-    if (a == "verisium")           return Category::Verisium;
-    if (a == "vaal")               return Category::Vaal;
-    if (a == "fragments")          return Category::Fragment;
-    if (a == "custom")             return Category::Other;
-    return Category::Count;
-}
-
 inline std::string ToNarrow(const std::wstring& w) {
     std::string out;
     out.reserve(w.size());
@@ -73,6 +49,31 @@ inline std::string ToLowerCopy(const std::string& s) {
     o.reserve(s.size());
     for (char c : s) o.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
     return o;
+}
+
+// The host price service's category id (the poe2scout category) -> ours.
+// Returns Count for categories that are not stackable loot (unique items).
+inline Category CategoryFromPriceCategory(const std::string& raw) {
+    const std::string a = ToLowerCopy(raw);
+    if (a == "currency")                              return Category::Currency;
+    if (a == "essences" || a == "essence")            return Category::Essence;
+    if (a == "runes" || a == "rune" || a == "socketables") return Category::Rune;
+    if (a == "ultimatum" || a == "soulcores")         return Category::SoulCore;
+    if (a == "expedition")                            return Category::Expedition;
+    if (a == "ritual" || a == "omens")                return Category::Ritual;
+    if (a == "vaultkeys")                             return Category::VaultKey;
+    if (a == "breach" || a == "catalysts")            return Category::Catalyst;
+    if (a == "abyss")                                 return Category::Abyss;
+    if (a == "uncutgems")                             return Category::UncutGem;
+    if (a == "lineagesupportgems")                    return Category::LineageGem;
+    if (a == "delirium")                              return Category::Delirium;
+    if (a == "incursion")                             return Category::Incursion;
+    if (a == "idol" || a == "idols")                  return Category::Idol;
+    if (a == "verisium")                              return Category::Verisium;
+    if (a == "vaal")                                  return Category::Vaal;
+    if (a == "fragments" || a == "fragment")          return Category::Fragment;
+    if (a == "custom")                                return Category::Other;
+    return Category::Count;
 }
 
 // Category of a base the catalog does not list. The metadata path first: it is the same in
@@ -97,6 +98,7 @@ inline Category ClassifyFallback(const std::string& baseName, const std::string&
 struct GroundItem {
     uint32_t       id = 0;
     std::uintptr_t address = 0;
+    std::uintptr_t targetableAddr = 0;
     float          gridX = 0.f, gridY = 0.f;
     float          worldX = 0.f, worldY = 0.f, worldZ = 0.f;
     std::string    baseName;                       // as the game shows it (the game language)
