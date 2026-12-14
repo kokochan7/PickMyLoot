@@ -107,8 +107,11 @@ struct GroundItem {
     std::string    path;
     float          screenX = 0.f, screenY = 0.f;   // at scan time
     float          distance = 0.f;
+    int            rarity = 0;                     // 0=Normal, 1=Magic, 2=Rare, 3=Unique
     bool           onScreen = false;
-    bool           wanted = false;                 // ticked, or worth the value threshold
+    bool           wanted = false;                 // ticked, rarity-matched, or worth the value threshold
+    bool           wantedByRarity = false;
+    bool           wantedByValue = false;
     Category       priceCategory = Category::Count;
 };
 

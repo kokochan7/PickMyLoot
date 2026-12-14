@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.0
+
+- Added configurable minimum rarity pickup (`Off` / `Rare & Unique` / `Unique only`, defaulting to `Rare & Unique`) under **What to pick**, reading item rarity directly from the POEFixer SDK.
+- Fixed missed pickups:
+  - Replaced zero-duration atomic clicks with a non-blocking held click (`LeftDown` + 25 ms hold + `LeftUp`) and guaranteed button release on any pause/disable/focus loss.
+  - Completed `hoverSettleMs` on exact frame timing instead of stretching it to `actionIntervalMs`, re-aiming automatically if the camera moves while hovering.
+  - Tracked walking progress toward the last-clicked item so far items are not skipped mid-walk, and added a vertical label-offset sweep across retries to hit stacked ground labels.
+  - Automatically retried nearby skipped items whenever a pickup succeeds and shifts the label pile.
+  - Sorted in-range items by distance before spending the per-pass name/price lookup budget (raised to 64), removed the stale worker-time `onScreen` pre-filter, and raised `PanelGate` staleness tolerance to avoid false `PanelOpen` pauses under heavy load.
+
 ## 1.2.8
 
 - Built with the current plugin SDK headers (desktop 398: Path of Exile 2 1.0). Nothing changes in what the plugin does.

@@ -53,6 +53,32 @@ inline SpeedPreset SpeedPresetFromInt(int value) {
     return static_cast<SpeedPreset>(value);
 }
 
+enum class MinRarity : int {
+    Off = 0,
+    RareAndAbove = 1,  // Rare (2) and Unique (3)
+    UniqueOnly = 2,    // Unique (3) only
+};
+
+inline MinRarity MinRarityFromInt(int value) {
+    if (value < static_cast<int>(MinRarity::Off) || value > static_cast<int>(MinRarity::UniqueOnly))
+        return MinRarity::RareAndAbove;
+    return static_cast<MinRarity>(value);
+}
+
+inline const char* MinRarityKey(MinRarity r) {
+    switch (r) {
+        case MinRarity::Off:        return "off";
+        case MinRarity::UniqueOnly: return "unique";
+        default:                    return "rare";
+    }
+}
+
+inline MinRarity MinRarityFromKey(const std::string& k) {
+    if (k == "off")    return MinRarity::Off;
+    if (k == "unique") return MinRarity::UniqueOnly;
+    return MinRarity::RareAndAbove;
+}
+
 struct Settings {
     int  toggleKey = 0x74;  // F5
 
@@ -66,6 +92,7 @@ struct Settings {
     int  labelClickOffsetY = 16;
 
     std::unordered_set<std::string> enabledNames;
+    MinRarity minRarity = MinRarity::RareAndAbove;
 
     PickMyLoot::RefCurrency referenceCurrency = PickMyLoot::RefCurrency::Divine;
     bool   valueFilterEnabled = false;
@@ -137,6 +164,7 @@ struct Settings {
         pickupRange = std::clamp(pickupRange, kPickupRangeMin, kPickupRangeMax);
         enemyRange = std::clamp(enemyRange, kEnemyRangeMin, kEnemyRangeMax);
         labelClickOffsetY = std::clamp(labelClickOffsetY, kLabelClickOffsetMin, kLabelClickOffsetMax);
+        minRarity = MinRarityFromInt(static_cast<int>(minRarity));
         if (!std::isfinite(valueThreshold) || valueThreshold < 0.0) valueThreshold = 0.0;
         if (valueThreshold > kValueThresholdMax) valueThreshold = kValueThresholdMax;
         valueTolerancePct = std::clamp(valueTolerancePct, 0, kValueTolerancePctMax);
@@ -189,6 +217,12 @@ struct Settings {
             }
         }
 
+        const auto mr = j.find("min_rarity");
+        if (mr != j.end()) {
+            if (mr->is_string()) minRarity = MinRarityFromKey(mr->get<std::string>());
+            else if (mr->is_number_integer()) minRarity = MinRarityFromInt(mr->get<int>());
+        }
+
         referenceCurrency = PickMyLoot::RefFromKey(JsonGet(j, "reference_currency", std::string("divine")));
         valueFilterEnabled = JsonGet(j, "value_filter_enabled", valueFilterEnabled);
         valueThreshold = JsonGet(j, "value_threshold", valueThreshold);
@@ -229,6 +263,7 @@ struct Settings {
         std::vector<std::string> names(enabledNames.begin(), enabledNames.end());
         std::sort(names.begin(), names.end());
         j["filter"] = {{"enabled_names", names}};
+        j["min_rarity"] = MinRarityKey(minRarity);
         j["reference_currency"] = PickMyLoot::RefKey(referenceCurrency);
         j["value_filter_enabled"] = valueFilterEnabled;
         j["value_threshold"] = valueThreshold;

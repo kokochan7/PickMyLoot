@@ -224,7 +224,9 @@ void PickMyLootPlugin::DrawHeader() {
         ColoredWrapped(ReadableWarning(pal), skipped.c_str());
         if (PluginUi::SubtleButton(I18n::TrId("header_retry"))) {
             m_skipped.clear();
+            m_skippedPos.clear();
             m_attempts.clear();
+            m_lastClickedId = 0;
         }
         Tip(I18n::Tr("header_retry_tip"));
     }
@@ -235,6 +237,20 @@ void PickMyLootPlugin::DrawSectionWhatToPick() {
     PluginUi::BeginCard("##what");
     const std::string help = I18n::TrF("pick_heading_help", { { "section", I18n::Tr("value_heading") } });
     Heading(ICON_FA_LIST_CHECK, I18n::Tr("pick_heading"), help.c_str());
+
+    const char* rarityLabel = I18n::Tr("pick_min_rarity");
+    const LabelColumn rarityCol({rarityLabel});
+    rarityCol.Row(rarityLabel);
+    int minRarity = static_cast<int>(m_settings.minRarity);
+    if (PluginUi::Combo("##minRarity", minRarity,
+                        {I18n::Tr("pick_rarity_off"), I18n::Tr("pick_rarity_rare_plus"),
+                         I18n::Tr("pick_rarity_unique_only")})) {
+        m_settings.minRarity = PickMyLootConfig::MinRarityFromInt(minRarity);
+        MarkDirty();
+    }
+    Tip(I18n::Tr("pick_min_rarity_tip"));
+    ImGui::Spacing();
+
     // Categories in two columns on a wide pane (filled top to bottom), so it is
     // not one long list; an opened category grows only its own column. Each
     // column keeps room for long item names next to their prices.
@@ -595,11 +611,13 @@ void PickMyLootPlugin::DrawSectionDiagnostics() {
                 ImGui::Text("%.0f", g.distance);
                 ImGui::TableNextColumn();
                 const bool skipped = m_skipped.count(g.id) != 0;
-                const bool wanted = m_settings.NameEnabled(identity);
-                ImGui::TextUnformatted(skipped  ? I18n::Tr("diag_status_skipped")
-                                       : wanted ? I18n::Tr("diag_status_ticked")
-                                       : g.onScreen ? "-"
-                                                    : I18n::Tr("diag_status_off_screen"));
+                const bool ticked = m_settings.NameEnabled(identity);
+                ImGui::TextUnformatted(skipped            ? I18n::Tr("diag_status_skipped")
+                                       : g.wantedByRarity ? I18n::Tr("diag_status_rarity")
+                                       : g.wantedByValue  ? I18n::Tr("diag_status_value")
+                                       : ticked           ? I18n::Tr("diag_status_ticked")
+                                       : g.onScreen       ? "-"
+                                                          : I18n::Tr("diag_status_off_screen"));
             }
             ImGui::EndTable();
         }

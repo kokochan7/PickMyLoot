@@ -156,5 +156,12 @@
   "diag_status_skipped": "건너뜀",
   "diag_status_ticked": "선택됨",
   "diag_status_off_screen": "화면 밖",
-  "overlay_state_left": "{state} ({count}개 남음)"
+  "overlay_state_left": "{state} ({count}개 남음)",
+  "pick_min_rarity": "희귀도별 줍기",
+  "pick_min_rarity_tip": "체크한 아이템과 가치 필터 외에 이 희귀도 이상의 바닥 아이템을 자동으로 줍습니다.",
+  "pick_rarity_off": "끄기",
+  "pick_rarity_rare_plus": "희귀 및 고유",
+  "pick_rarity_unique_only": "고유만",
+  "diag_status_rarity": "희귀도",
+  "diag_status_value": "가치"
 }

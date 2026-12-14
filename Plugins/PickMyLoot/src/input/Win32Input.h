@@ -47,6 +47,26 @@ inline void MoveCursorClient(HWND game, int x, int y) {
     MoveCursorDesktop(ClientToDesktop(game, x, y));
 }
 
+// Press the left mouse button AT a point of the game's client area.
+inline void LeftDownClient(HWND game, int x, int y) {
+    INPUT in{};
+    LONG nx = 0, ny = 0;
+    NormalizeAbsolute(ClientToDesktop(game, x, y), nx, ny);
+    in.type = INPUT_MOUSE;
+    in.mi.dx = nx;
+    in.mi.dy = ny;
+    in.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_LEFTDOWN;
+    ::SendInput(1, &in, sizeof(INPUT));
+}
+
+// Release the left mouse button without relocating the cursor.
+inline void LeftUp() {
+    INPUT in{};
+    in.type = INPUT_MOUSE;
+    in.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+    ::SendInput(1, &in, sizeof(INPUT));
+}
+
 // Left click AT a point of the game's client area: both button events carry the
 // absolute coordinate, so the click lands there even if something moved the
 // cursor in between (the host's hardware click does the same).

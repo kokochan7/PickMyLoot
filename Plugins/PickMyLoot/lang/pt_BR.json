@@ -156,5 +156,12 @@
   "diag_status_skipped": "ignorado",
   "diag_status_ticked": "marcado",
   "diag_status_off_screen": "fora da tela",
-  "overlay_state_left": "{state} ({count} restantes)"
+  "overlay_state_left": "{state} ({count} restantes)",
+  "pick_min_rarity": "Pegar por raridade",
+  "pick_min_rarity_tip": "Pega automaticamente itens no chão com esta raridade ou superior, além dos itens marcados e do filtro de valor.",
+  "pick_rarity_off": "Desativado",
+  "pick_rarity_rare_plus": "Raro e Único",
+  "pick_rarity_unique_only": "Somente Único",
+  "diag_status_rarity": "raridade",
+  "diag_status_value": "valor"
 }

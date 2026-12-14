@@ -156,5 +156,12 @@
   "diag_status_skipped": "пропущен",
   "diag_status_ticked": "отмечен",
   "diag_status_off_screen": "вне экрана",
-  "overlay_state_left": "{state} (осталось: {count})"
+  "overlay_state_left": "{state} (осталось: {count})",
+  "pick_min_rarity": "Подбирать по редкости",
+  "pick_min_rarity_tip": "Автоматически подбирает предметы на земле этой редкости и выше в дополнение к отмеченным предметам и фильтру цены.",
+  "pick_rarity_off": "Выкл",
+  "pick_rarity_rare_plus": "Редкие и уникальные",
+  "pick_rarity_unique_only": "Только уникальные",
+  "diag_status_rarity": "редкость",
+  "diag_status_value": "цена"
 }

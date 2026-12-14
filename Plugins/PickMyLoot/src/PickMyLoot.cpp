@@ -133,6 +133,7 @@ void PickMyLootPlugin::OnDisable() {
     if (m_frameTok.Valid()) events.Unsubscribe(m_frameTok);
     m_frameTok = {};
     m_worker.Stop();  // joined: no host call from the worker after this
+    ReleaseButton();
     m_active = false;
     // Disabling from the POEFixer menu: put the cursor back only if the game is
     // in front, and release the aim plugin at once.
@@ -141,6 +142,8 @@ void PickMyLootPlugin::OnDisable() {
     m_pickBusy.MarkIdle();
     m_busyMarked = false;
     m_phase = Phase::Idle;
+    m_targetId = 0;
+    m_reaimCount = 0;
     m_state = State::Off;
     m_enabled = false;
     m_frame.reset();
@@ -163,22 +166,65 @@ void PickMyLootPlugin::ForgetCursor() {
     m_restorePending = false;
 }
 
+void PickMyLootPlugin::ReleaseButton() {
+    if (m_buttonDown) {
+        PfInput::LeftUp();
+        m_buttonDown = false;
+    }
+}
+
 void PickMyLootPlugin::ResetSession() {
+    ReleaseButton();
     m_phase = Phase::Idle;
     m_targetId = 0;
+    m_reaimCount = 0;
     m_lastAction = 0;
     m_lastClick = 0;
     m_lastClickedId = 0;
     m_lastClickedAt = 0;
+    m_lastClickStartedAt = 0;
+    m_lastClickMadeProgress = false;
+    m_lastClickTargetDist = 0.f;
+    m_lastClickTargetGridX = 0.f;
+    m_lastClickTargetGridY = 0.f;
     m_attempts.clear();
     m_skipped.clear();
+    m_skippedPos.clear();
     m_wantedVisible = 0;
 }
 
+void PickMyLootPlugin::FinishClick(unsigned long long now) {
+    ReleaseButton();
+    m_pickBusy.MarkBusy(750);
+    m_busyMarked = true;
+    m_lastClick = now;
+    m_lastClickedId = m_targetId;
+    m_lastClickedAt = now;
+    m_lastClickStartedAt = now;
+    m_lastClickMadeProgress = false;
+    m_lastClickTargetDist = m_armedDist;
+    m_lastClickTargetGridX = m_armedGridX;
+    m_lastClickTargetGridY = m_armedGridY;
+    // An item that is still there after several non-progressing clicks cannot
+    // be picked right now (inventory full, label hidden by the loot filter, out
+    // of reach): stop clicking it until a nearby pickup shifts the pile, the
+    // area changes, or picking is restarted.
+    if (++m_attempts[m_targetId] >= kMaxAttemptsPerItem) {
+        m_skipped.insert(m_targetId);
+        m_skippedPos[m_targetId] = {m_armedGridX, m_armedGridY};
+    }
+    m_phase = Phase::Idle;
+    m_targetId = 0;
+    m_reaimCount = 0;
+    m_state = State::Clicked;
+}
+
 void PickMyLootPlugin::StopPicking(State s, unsigned long long now) {
+    ReleaseButton();
     m_state = s;
     m_phase = Phase::Idle;
     m_targetId = 0;
+    m_reaimCount = 0;
     if (m_busyMarked) {
         m_pickBusy.MarkIdle();
         m_busyMarked = false;
@@ -212,6 +258,23 @@ void PickMyLootPlugin::LearnFromFrame(const PickMyLoot::LootFrame& frame, unsign
     }
 }
 
+namespace {
+// PoE pushes ground item labels upward when multiple items drop near each
+// other. Try the configured click height first, then sweep upward/downward on
+// consecutive retries so stacked labels are still hit cleanly.
+int ClickOffsetForAttempt(int baseOffsetY, int attempt) {
+    static constexpr int kDeltas[] = {0, 22, 44, -14, 66, 0};
+    const int idx = std::clamp(attempt, 0, static_cast<int>(std::size(kDeltas)) - 1);
+    return std::max(0, baseOffsetY + kDeltas[idx]);
+}
+
+bool ProjectClickable(const PluginSDK::Context* ctx, const PluginSDK::ScreenSize& disp,
+                      const PickMyLoot::GroundItem& g, float& sx, float& sy) {
+    if (!ctx->Render.WorldToScreen(g.worldX, g.worldY, g.worldZ, sx, sy)) return false;
+    return sx >= 4.f && sy >= 4.f && sx < disp.Width - 4.f && sy < disp.Height - 4.f;
+}
+}  // namespace
+
 // Render thread, every frame. Every game read (inventory listing, entity
 // snapshots, names, prices) happens on the worker (game/LootWorker.h); this
 // only reads keys and cheap host scalars, picks the target from the latest
@@ -235,6 +298,8 @@ void PickMyLootPlugin::FrameTick() {
         m_active = !m_active;
         m_attempts.clear();
         m_skipped.clear();
+        m_skippedPos.clear();
+        m_lastClickedId = 0;
         if (!m_active) StopPicking(State::Off, now);
     }
     m_togglePrev = toggleDown;
@@ -246,11 +311,100 @@ void PickMyLootPlugin::FrameTick() {
     if (!m_active) { StopPicking(State::Off, now); return; }
     if (!inGame) {
         // Never move the cursor of another window: forget the saved position.
+        ReleaseButton();
         ForgetCursor();
         StopPicking(State::NotInGame, now);
         return;
     }
     if (menu) { StopPicking(State::MenuOpen, now); return; }
+
+    // Complete an in-flight held click on exact frame timing (never delayed by
+    // actionIntervalMs) so the left button is always released after kClickHoldMs.
+    if (m_phase == Phase::Pressing) {
+        if (now - m_pressTime >= kClickHoldMs) FinishClick(now);
+        return;
+    }
+
+    // Complete an armed hover on exact hoverSettleMs timing (instead of waiting
+    // a full actionIntervalMs), re-aiming if the camera drifted while hovering.
+    if (m_phase == Phase::Armed) {
+        if (m_settings.gatePanelOpen && m_worker.PanelOpen(now)) { StopPicking(State::PanelOpen, now); return; }
+        if (m_settings.pauseWhileUserClicks && !m_buttonDown && PfInput::IsKeyDown(VK_LBUTTON) &&
+            (m_lastClick == 0 || now - m_lastClick > 180)) {
+            StopPicking(State::UserClicking, now);
+            return;
+        }
+        if (now - m_armTime < static_cast<unsigned long long>(m_settings.hoverSettleMs)) return;
+
+        const std::shared_ptr<const PickMyLoot::LootFrame> latest = m_worker.Latest();
+        if (latest && latest->inGame && latest->itemsScanned && latest->areaCounter == m_areaCounter)
+            m_frame = latest;
+
+        const PickMyLoot::GroundItem* armedTarget = nullptr;
+        if (m_frame && m_frame->inGame && m_frame->itemsScanned &&
+            ctx()->Game.GetAreaChangeCounter() == m_frame->areaCounter) {
+            if (m_frame->paused) { StopPicking(State::GamePaused, now); return; }
+            if (m_frame->dead) { StopPicking(State::Dead, now); return; }
+            if (m_settings.gateTownHideout && m_frame->townOrHideout) { StopPicking(State::TownHideout, now); return; }
+            if (m_settings.gateEnemyNear && m_frame->enemyNear) { StopPicking(State::EnemyNear, now); return; }
+            for (const auto& g : m_frame->items) {
+                if (g.id == m_targetId && g.wanted && !m_skipped.count(g.id)) {
+                    armedTarget = &g;
+                    break;
+                }
+            }
+        }
+        if (!armedTarget) {
+            m_phase = Phase::Idle;
+            m_targetId = 0;
+            m_reaimCount = 0;
+            return;
+        }
+
+        const PluginSDK::ScreenSize disp = ctx()->Game.GetScreenSize();
+        float sx = 0.f, sy = 0.f;
+        if (disp.Width < 16.f || disp.Height < 16.f || !ProjectClickable(ctx(), disp, *armedTarget, sx, sy)) {
+            m_phase = Phase::Idle;
+            m_targetId = 0;
+            m_reaimCount = 0;
+            return;
+        }
+
+        const auto attIt = m_attempts.find(armedTarget->id);
+        const int attempt = attIt != m_attempts.end() ? attIt->second : 0;
+        const int clickX = static_cast<int>(std::lround(sx));
+        const int clickY =
+            std::max(0, static_cast<int>(std::lround(sy)) - ClickOffsetForAttempt(m_settings.labelClickOffsetY, attempt));
+        const HWND wnd = ctx()->Game.GetGameWindow();
+
+        // If the character/camera moved while hovering, re-aim first so the game
+        // actually highlights the label before the click lands.
+        if ((std::abs(clickX - m_armedX) > kReaimDriftPx || std::abs(clickY - m_armedY) > kReaimDriftPx) &&
+            m_reaimCount < kMaxReaims && m_settings.hoverSettleMs > 0) {
+            PfInput::MoveCursorClient(wnd, clickX, clickY);
+            m_pickBusy.MarkBusy(750);
+            m_armedX = clickX;
+            m_armedY = clickY;
+            m_armedDist = armedTarget->distance;
+            m_armedGridX = armedTarget->gridX;
+            m_armedGridY = armedTarget->gridY;
+            m_armTime = now;
+            ++m_reaimCount;
+            return;
+        }
+
+        m_armedDist = armedTarget->distance;
+        m_armedGridX = armedTarget->gridX;
+        m_armedGridY = armedTarget->gridY;
+        PfInput::LeftDownClient(wnd, clickX, clickY);
+        m_buttonDown = true;
+        m_pressTime = now;
+        m_pickBusy.MarkBusy(750);
+        m_busyMarked = true;
+        m_phase = Phase::Pressing;
+        m_state = State::Clicked;
+        return;
+    }
 
     const unsigned long long interval = static_cast<unsigned long long>(m_settings.actionIntervalMs);
     if (now - m_lastAction < interval) return;
@@ -296,8 +450,8 @@ void PickMyLootPlugin::FrameTick() {
     if (m_settings.gateTownHideout && frame->townOrHideout) { StopPicking(State::TownHideout, now); return; }
     if (m_settings.gateEnemyNear && frame->enemyNear) { StopPicking(State::EnemyNear, now); return; }
     // Our own click is a left-button press too: ignore the button right after it.
-    if (m_settings.pauseWhileUserClicks && PfInput::IsKeyDown(VK_LBUTTON) &&
-        (m_lastClick == 0 || now - m_lastClick > 150)) {
+    if (m_settings.pauseWhileUserClicks && !m_buttonDown && PfInput::IsKeyDown(VK_LBUTTON) &&
+        (m_lastClick == 0 || now - m_lastClick > 180)) {
         StopPicking(State::UserClicking, now);
         return;
     }
@@ -308,57 +462,110 @@ void PickMyLootPlugin::FrameTick() {
 
     LearnFromFrame(*frame, now);
 
+    // Track outcome of the most recent click once a snapshot taken after it arrives:
+    //  - If the item vanished, pickup succeeded: un-skip nearby items whose labels
+    //    may now have collapsed back down (and this proves inventory is not full).
+    //  - If the player is actively walking closer to it, extend the retry delay
+    //    and refund the attempt so far items are never skipped mid-walk.
+    if (m_lastClickedId != 0 && frame->timeMs > m_lastClick) {
+        const PickMyLoot::GroundItem* lastItem = nullptr;
+        for (const auto& g : frame->items) {
+            if (g.id == m_lastClickedId) {
+                lastItem = &g;
+                break;
+            }
+        }
+        if (!lastItem) {
+            m_attempts.erase(m_lastClickedId);
+            m_skipped.erase(m_lastClickedId);
+            m_skippedPos.erase(m_lastClickedId);
+            const float r2 = kUnskipRadiusCells * kUnskipRadiusCells;
+            for (auto it = m_skippedPos.begin(); it != m_skippedPos.end();) {
+                const float dx = it->second.first - m_lastClickTargetGridX;
+                const float dy = it->second.second - m_lastClickTargetGridY;
+                if (dx * dx + dy * dy <= r2) {
+                    m_skipped.erase(it->first);
+                    m_attempts.erase(it->first);
+                    it = m_skippedPos.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            m_lastClickedId = 0;
+        } else if (lastItem->distance + 3.0f < m_lastClickTargetDist &&
+                   now - m_lastClickStartedAt < kWalkProgressMaxMs) {
+            m_lastClickTargetDist = lastItem->distance;
+            m_lastClickedAt = now;
+            if (!m_lastClickMadeProgress) {
+                m_lastClickMadeProgress = true;
+                auto attIt = m_attempts.find(m_lastClickedId);
+                if (attIt != m_attempts.end() && attIt->second > 0) --attIt->second;
+                m_skipped.erase(m_lastClickedId);
+                m_skippedPos.erase(m_lastClickedId);
+            }
+        }
+    }
+
     // The worker's screen positions are as old as its snapshot; the camera
-    // follows the player, so the chosen label is projected again now (one
-    // matrix multiply per candidate, no entity read).
+    // follows the player, so every wanted candidate is projected live here
+    // (one matrix multiply per candidate, no entity read).
     const PickMyLoot::GroundItem* target = nullptr;
     float targetX = 0.f, targetY = 0.f;
+    bool waitingOnLastClicked = false;
     m_wantedVisible = 0;
     for (const auto& g : frame->items) {
-        if (!g.onScreen || !g.wanted) continue;
+        if (!g.wanted) continue;
         if (m_skipped.count(g.id)) continue;
+        float sx = 0.f, sy = 0.f;
+        if (!ProjectClickable(ctx(), disp, g, sx, sy)) continue;
         ++m_wantedVisible;
         if (target) continue;
-        if (g.id == m_lastClickedId && now - m_lastClickedAt < kSameItemRetryDelayMs) continue;
-        float sx = 0.f, sy = 0.f;
-        if (!ctx()->Render.WorldToScreen(g.worldX, g.worldY, g.worldZ, sx, sy)) continue;
-        if (sx < 0.f || sy < 0.f || sx >= disp.Width || sy >= disp.Height) continue;
+        if (g.id == m_lastClickedId && now - m_lastClickedAt < kSameItemRetryDelayMs) {
+            waitingOnLastClicked = true;
+            continue;
+        }
         target = &g;
         targetX = sx;
         targetY = sy;
     }
-    if (!target) { StopPicking(State::NoTarget, now); return; }
+    if (!target) {
+        if (waitingOnLastClicked) {
+            m_state = State::Cooldown;
+            return;
+        }
+        StopPicking(State::NoTarget, now);
+        return;
+    }
 
+    const auto attIt = m_attempts.find(target->id);
+    const int attempt = attIt != m_attempts.end() ? attIt->second : 0;
     const int clickX = static_cast<int>(std::lround(targetX));
-    const int clickY = std::max(0, static_cast<int>(std::lround(targetY)) - m_settings.labelClickOffsetY);
+    const int clickY =
+        std::max(0, static_cast<int>(std::lround(targetY)) - ClickOffsetForAttempt(m_settings.labelClickOffsetY, attempt));
     const HWND wnd = ctx()->Game.GetGameWindow();
 
-    if (m_phase == Phase::Idle || target->id != m_targetId) {
-        m_restorePending = false;
-        if (m_settings.restoreCursor && !m_haveSaved) m_haveSaved = PfInput::GetCursorDesktop(m_saved);
+    m_restorePending = false;
+    if (m_settings.restoreCursor && !m_haveSaved) m_haveSaved = PfInput::GetCursorDesktop(m_saved);
+    m_pickBusy.MarkBusy(750);
+    m_busyMarked = true;
+    m_targetId = target->id;
+    m_armedX = clickX;
+    m_armedY = clickY;
+    m_armedDist = target->distance;
+    m_armedGridX = target->gridX;
+    m_armedGridY = target->gridY;
+    m_reaimCount = 0;
+
+    if (m_settings.hoverSettleMs > 0) {
         PfInput::MoveCursorClient(wnd, clickX, clickY);
-        m_pickBusy.MarkBusy(750);
-        m_busyMarked = true;
-        m_targetId = target->id;
         m_armTime = now;
         m_phase = Phase::Armed;
         m_state = State::Aiming;
-        if (m_settings.hoverSettleMs > 0) return;
-    }
-
-    if (now - m_armTime >= static_cast<unsigned long long>(m_settings.hoverSettleMs)) {
-        PfInput::LeftClickClient(wnd, clickX, clickY);
-        m_pickBusy.MarkBusy(750);
-        m_busyMarked = true;
-        m_lastClick = now;
-        m_lastClickedId = target->id;
-        m_lastClickedAt = now;
-        // An item that is still there after several clicks cannot be picked
-        // (inventory full, label hidden by the loot filter, out of reach):
-        // stop clicking it until the area changes or picking is restarted.
-        if (++m_attempts[target->id] >= kMaxAttemptsPerItem) m_skipped.insert(target->id);
-        m_phase = Phase::Idle;
-        m_targetId = 0;
+    } else {
+        PfInput::LeftDownClient(wnd, clickX, clickY);
+        m_buttonDown = true;
+        m_pressTime = now;
+        m_phase = Phase::Pressing;
         m_state = State::Clicked;
     }
 }
@@ -370,6 +577,6 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) { delete p; }
 POEFIXER_PLUGIN_INFO(
     "PickMyLoot",
     "Pick My Loot",
-    "1.2.8",
+    "1.3.0",
     "Omer Faruk ARPA, POEFixer",
-    "Picks up the ground items you tick, or anything above a price you set, nearest first, using POEFixer prices; pauses on panels, enemies, town or menu.")
+    "Picks up ticked ground items, Rare/Unique items by rarity, or anything above a price you set, nearest first, using POEFixer prices; pauses on panels, enemies, town or menu.")

@@ -23,7 +23,7 @@ public:
     // Read this long after requesting: reading at once returns the PREVIOUS scan.
     static constexpr uint64_t kReadDelayMs = 60;
     // A listing older than this is not trusted.
-    static constexpr uint64_t kStaleMs = 600;
+    static constexpr uint64_t kStaleMs = 1500;
 
     enum class Step { Wait, RequestScan, ReadListing };
 

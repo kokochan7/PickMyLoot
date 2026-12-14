@@ -156,5 +156,12 @@
   "diag_status_skipped": "übersprungen",
   "diag_status_ticked": "angehakt",
   "diag_status_off_screen": "außerhalb des Bildschirms",
-  "overlay_state_left": "{state} ({count} übrig)"
+  "overlay_state_left": "{state} ({count} übrig)",
+  "pick_min_rarity": "Nach Seltenheit aufheben",
+  "pick_min_rarity_tip": "Hebt automatisch Gegenstände am Boden ab dieser Seltenheit auf, zusätzlich zu angehakten Gegenständen und Wertfiltern.",
+  "pick_rarity_off": "Aus",
+  "pick_rarity_rare_plus": "Selten & Einzigartig",
+  "pick_rarity_unique_only": "Nur Einzigartig",
+  "diag_status_rarity": "Seltenheit",
+  "diag_status_value": "Wert"
 }

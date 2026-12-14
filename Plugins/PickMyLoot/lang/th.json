@@ -156,5 +156,12 @@
   "diag_status_skipped": "ข้ามแล้ว",
   "diag_status_ticked": "เลือกไว้",
   "diag_status_off_screen": "นอกหน้าจอ",
-  "overlay_state_left": "{state} (เหลือ {count})"
+  "overlay_state_left": "{state} (เหลือ {count})",
+  "pick_min_rarity": "เก็บตามความหายาก",
+  "pick_min_rarity_tip": "เก็บไอเทมบนพื้นที่มีความหายากระดับนี้ขึ้นไปโดยอัตโนมัติ นอกเหนือจากรายการที่ติ๊กและตัวกรองราคา",
+  "pick_rarity_off": "ปิด",
+  "pick_rarity_rare_plus": "แรร์และยูนิค",
+  "pick_rarity_unique_only": "เฉพาะยูนิค",
+  "diag_status_rarity": "ความหายาก",
+  "diag_status_value": "ราคา"
 }

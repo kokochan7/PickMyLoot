@@ -156,5 +156,12 @@
   "diag_status_skipped": "omitido",
   "diag_status_ticked": "marcado",
   "diag_status_off_screen": "fuera de pantalla",
-  "overlay_state_left": "{state} (quedan {count})"
+  "overlay_state_left": "{state} (quedan {count})",
+  "pick_min_rarity": "Recoger por rareza",
+  "pick_min_rarity_tip": "Recoge automáticamente los objetos del suelo de esta rareza o superior, además de los marcados y los filtrados por valor.",
+  "pick_rarity_off": "Desactivado",
+  "pick_rarity_rare_plus": "Raro y Único",
+  "pick_rarity_unique_only": "Solo Único",
+  "diag_status_rarity": "rareza",
+  "diag_status_value": "valor"
 }
