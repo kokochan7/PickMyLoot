@@ -156,5 +156,12 @@
   "diag_status_skipped": "skipped",
   "diag_status_ticked": "ticked",
   "diag_status_off_screen": "off screen",
-  "overlay_state_left": "{state} ({count} left)"
+  "overlay_state_left": "{state} ({count} left)",
+  "pick_min_rarity": "Pick by rarity",
+  "pick_min_rarity_tip": "Automatically picks up ground items at or above this rarity, in addition to ticked items and value picks.",
+  "pick_rarity_off": "Off",
+  "pick_rarity_rare_plus": "Rare & Unique",
+  "pick_rarity_unique_only": "Unique only",
+  "diag_status_rarity": "rarity",
+  "diag_status_value": "value"
 }

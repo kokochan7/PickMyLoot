@@ -34,16 +34,31 @@ public:
         const float range = static_cast<float>(pickupRange);
         const float range2 = range * range;
 
-        for (const PluginSDK::Entity& e : snap.Entities) {
+        struct Candidate {
+            size_t index;
+            float  d2;
+        };
+        std::vector<Candidate> candidates;
+        candidates.reserve(snap.Entities.size());
+        for (size_t i = 0; i < snap.Entities.size(); ++i) {
+            const PluginSDK::Entity& e = snap.Entities[i];
             if (!e.IsValid || e.EntityType != PluginSDK::EntityType::Item) continue;
             if (!e.Components.HasWorldItem() || e.Address == 0) continue;
             const float dx = e.GridPositionX - px;
             const float dy = e.GridPositionY - py;
             const float d2 = dx * dx + dy * dy;
             if (d2 > range2) continue;
+            candidates.push_back({i, d2});
+        }
+        // Nearest first BEFORE resolving names/prices so dense loot piles never
+        // starve the closest items of the per-pass lookup budget.
+        std::sort(candidates.begin(), candidates.end(),
+                  [](const Candidate& a, const Candidate& b) { return a.d2 < b.d2; });
 
+        for (const Candidate& cand : candidates) {
+            const PluginSDK::Entity& e = snap.Entities[cand.index];
             CacheEntry* r = Resolve(ctx, e, nowMs);
-            if (!r || r->baseName.empty()) continue;
+            if (!r || (r->baseName.empty() && r->rarity < 2)) continue;
 
             GroundItem g;
             g.id = e.Id;
@@ -54,9 +69,10 @@ public:
             g.worldY = e.WorldY;
             g.worldZ = e.WorldZ;
             g.baseName = r->baseName;
-            g.englishName = EnglishName(ctx, e.Address, *r, englishBudget, nowMs);
+            g.englishName = r->fallbackName ? std::string() : EnglishName(ctx, e.Address, *r, englishBudget, nowMs);
             g.path = r->path;
-            g.distance = std::sqrt(d2);
+            g.distance = std::sqrt(cand.d2);
+            g.rarity = r->rarity;
             float sx = 0.f, sy = 0.f;
             if (ctx->Render.WorldToScreen(e.WorldX, e.WorldY, e.WorldZ, sx, sy)) {
                 g.screenX = sx;
@@ -65,23 +81,32 @@ public:
             }
             out.push_back(std::move(g));
         }
-        std::sort(out.begin(), out.end(), [](const GroundItem& a, const GroundItem& b) { return a.distance < b.distance; });
     }
 
     // An item the host could not name is asked again this long after (once a second at most).
     static constexpr unsigned long long kEnglishRetryMs = 1000;
+    // Retry delay when a freshly dropped item's base name could not be read yet.
+    static constexpr unsigned long long kResolveRetryMs = 250;
 
 private:
     struct CacheEntry {
         uintptr_t   address = 0;
-        unsigned long long retryAt = 0;  // for an unresolved entry
+        unsigned long long retryAt = 0;  // for an unresolved or fallback entry
         std::string baseName;
         // The English identity name, once the host gave it (the shown name on an older host); ""
         // until then. A failed lookup is never kept: englishRetryAt says when to ask again.
         std::string englishName;
         unsigned long long englishRetryAt = 0;   // 0 = no lookup failed
         std::string path;
+        int         rarity = 0;
+        bool        fallbackName = false;
     };
+
+    static std::string FallbackNameFromPath(const std::string& path, int rarity) {
+        const size_t slash = path.find_last_of('/');
+        if (slash != std::string::npos && slash + 1 < path.size()) return path.substr(slash + 1);
+        return rarity >= 3 ? "Unique Item" : "Rare Item";
+    }
 
     // The English identity name of an item for this pass: the host prices it by identity and
     // names it in English (desktop 371+), so the lists and ticks (English game names) work in
@@ -114,7 +139,8 @@ private:
     CacheEntry* Resolve(const PluginSDK::Context* ctx, const PluginSDK::Entity& e, unsigned long long nowMs) {
         auto it = m_cache.find(e.Id);
         if (it != m_cache.end() && it->second.address == e.Address) {
-            if (!it->second.baseName.empty() || nowMs < it->second.retryAt) return &it->second;
+            if ((!it->second.baseName.empty() && !it->second.fallbackName) || nowMs < it->second.retryAt)
+                return &it->second;
         }
         CacheEntry c;
         c.address = e.Address;
@@ -122,8 +148,22 @@ private:
         if (inner && inner->IsValid && inner->Address != 0) {
             c.path = ToNarrow(inner->Path);
             c.baseName = ctx->Inventory.ReadItemBaseTypeName(inner->Address);
+            int rarity = ctx->Inventory.ReadItemRarity(inner->Address);
+            if (rarity <= 0 && inner->Components.HasMods()) {
+                rarity = ctx->Components.GetItemRarity(inner->Components.Mods);
+            }
+            if (rarity <= 0 && inner->Rarity > 0) {
+                rarity = inner->Rarity;
+            }
+            c.rarity = rarity;
         }
-        if (c.baseName.empty()) c.retryAt = nowMs + 1000;
+        if (c.baseName.empty()) {
+            c.retryAt = nowMs + kResolveRetryMs;
+            if (c.rarity >= 2) {
+                c.baseName = FallbackNameFromPath(c.path, c.rarity);
+                c.fallbackName = true;
+            }
+        }
         CacheEntry& slot = m_cache[e.Id];
         slot = std::move(c);
         return &slot;

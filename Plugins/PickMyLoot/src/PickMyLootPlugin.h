@@ -19,6 +19,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 class PickMyLootPlugin : public PluginSDK::Plugin {
@@ -52,7 +53,7 @@ private:
     static const char* StateText(State s);
     static bool StateIsActive(State s) { return s != State::Off && s != State::Binding; }
 
-    enum class Phase { Idle, Armed };
+    enum class Phase { Idle, Armed, Pressing };
 
     void EnsureLoaded();
     void MarkDirty();
@@ -65,8 +66,13 @@ private:
     void OnKeyBound(int vk);
     void FrameTick();
     void SetState(State s) { m_state = s; }
-    // Ends the current pick: releases the busy channel and puts the cursor back
-    // (when that option is on), never sooner than kRestoreDelayMs after a click.
+    // Releases the left mouse button if this plugin is currently holding it down.
+    void ReleaseButton();
+    // Completes a held click after kClickHoldMs.
+    void FinishClick(unsigned long long now);
+    // Ends the current pick: releases any held click, releases the busy channel
+    // and puts the cursor back (when that option is on), never sooner than
+    // kRestoreDelayMs after a click.
     void StopPicking(State s, unsigned long long now);
     void ForgetCursor();
     void ResetSession();
@@ -87,11 +93,16 @@ private:
     void DrawSectionDisplay();
     void DrawSectionDiagnostics();
 
-    static constexpr unsigned long long kSameItemRetryDelayMs = 500;
-    static constexpr unsigned long long kRestoreDelayMs = 60;
-    static constexpr int kMaxAttemptsPerItem = 4;
+    static constexpr unsigned long long kSameItemRetryDelayMs = 600;
+    static constexpr unsigned long long kWalkProgressMaxMs = 2400;
+    static constexpr unsigned long long kClickHoldMs = 25;
+    static constexpr unsigned long long kRestoreDelayMs = 80;
+    static constexpr int kMaxAttemptsPerItem = 6;
+    static constexpr int kReaimDriftPx = 8;
+    static constexpr int kMaxReaims = 3;
+    static constexpr float kUnskipRadiusCells = 35.0f;
     // A worker frame older than this (or than three scan intervals) is not acted on.
-    static constexpr unsigned long long kFrameMaxAgeMs = 500;
+    static constexpr unsigned long long kFrameMaxAgeMs = 1000;
 
     PickMyLootConfig::Settings      m_settings;
     PfIo::SaveGuard                 m_saveGuard;
@@ -117,8 +128,21 @@ private:
     unsigned long long m_lastAction = 0;
     unsigned long long m_lastClick = 0;
     unsigned long long m_armTime = 0;
+    unsigned long long m_pressTime = 0;
+    bool     m_buttonDown = false;
+    int      m_armedX = 0;
+    int      m_armedY = 0;
+    int      m_reaimCount = 0;
+    float    m_armedDist = 0.f;
+    float    m_armedGridX = 0.f;
+    float    m_armedGridY = 0.f;
     uint32_t m_lastClickedId = 0;
     unsigned long long m_lastClickedAt = 0;
+    unsigned long long m_lastClickStartedAt = 0;
+    bool     m_lastClickMadeProgress = false;
+    float    m_lastClickTargetDist = 0.f;
+    float    m_lastClickTargetGridX = 0.f;
+    float    m_lastClickTargetGridY = 0.f;
     bool     m_busyMarked = false;
 
     POINT m_saved{};
@@ -128,6 +152,7 @@ private:
     uint64_t m_areaCounter = 0;
     std::unordered_map<uint32_t, int> m_attempts;
     std::unordered_set<uint32_t>      m_skipped;
+    std::unordered_map<uint32_t, std::pair<float, float>> m_skippedPos;
 
     // The last worker frame the tick used (overlay and diagnostics read it).
     std::shared_ptr<const PickMyLoot::LootFrame> m_frame;

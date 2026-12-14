@@ -31,20 +31,40 @@
 
 namespace PickMyLoot {
 
-// The pickup decision of a pass. Ticks and prices go by the English identity name (the lists'
-// names), so they work in every game language; an item not named yet waits for a later pass.
+inline bool RarityMatches(PickMyLootConfig::MinRarity minRarity, int rarity) {
+    switch (minRarity) {
+        case PickMyLootConfig::MinRarity::RareAndAbove: return rarity >= 2;
+        case PickMyLootConfig::MinRarity::UniqueOnly:   return rarity >= 3;
+        case PickMyLootConfig::MinRarity::Off:          return false;
+    }
+    return false;
+}
+
+// The pickup decision of a pass. Rarity matches immediately (even before a host
+// price/name lookup finishes). Ticks and prices go by the English identity name
+// (the lists' names), so they work in every game language; an item not named yet
+// waits for a later pass.
 inline void MarkWanted(const PickMyLootConfig::Settings& cfg, PriceBook& prices, const PluginSDK::Context* ctx,
                        std::vector<GroundItem>& items) {
     const double threshold = cfg.EffectiveThreshold();
     for (GroundItem& g : items) {
+        if (RarityMatches(cfg.minRarity, g.rarity)) {
+            g.wanted = true;
+            g.wantedByRarity = true;
+        }
         if (g.englishName.empty()) continue;
         const PriceEntry* p = prices.Get(ctx, g.englishName);
         if (p && p->known) g.priceCategory = p->category;
-        if (cfg.NameEnabled(g.englishName)) {
-            g.wanted = true;
-        } else if (cfg.valueFilterEnabled && p && p->known) {
-            const double v = p->In(cfg.referenceCurrency);
-            g.wanted = v >= 0.0 && v >= threshold;
+        if (!g.wanted) {
+            if (cfg.NameEnabled(g.englishName)) {
+                g.wanted = true;
+            } else if (cfg.valueFilterEnabled && p && p->known) {
+                const double v = p->In(cfg.referenceCurrency);
+                if (v >= 0.0 && v >= threshold) {
+                    g.wanted = true;
+                    g.wantedByValue = true;
+                }
+            }
         }
     }
 }
@@ -124,8 +144,8 @@ public:
 private:
     static constexpr unsigned long long kHeartbeatTimeoutMs = 400;
     static constexpr unsigned long long kEnemyCheckMs = 150;
-    static constexpr int kPriceLookupsPerPass = 32;
-    static constexpr int kNameLookupsPerPass = 32;   // English identity names (host price lookups)
+    static constexpr int kPriceLookupsPerPass = 64;
+    static constexpr int kNameLookupsPerPass = 64;   // English identity names (host price lookups)
 
     void ResetState() {
         m_scanner.ClearCache();
@@ -226,6 +246,7 @@ private:
         if (m_lastPass != 0 && now - m_lastPass < interval) return;
         m_lastPass = now;
         Pass(*cfg, now);
+        if (cfg->gatePanelOpen) StepPanelGate(::GetTickCount64());
     }
 
     void StepPanelGate(unsigned long long now) {

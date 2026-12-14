@@ -156,5 +156,12 @@
   "diag_status_skipped": "已略過",
   "diag_status_ticked": "已勾選",
   "diag_status_off_screen": "不在畫面內",
-  "overlay_state_left": "{state}（剩餘 {count}）"
+  "overlay_state_left": "{state}（剩餘 {count}）",
+  "pick_min_rarity": "依稀有度拾取",
+  "pick_min_rarity_tip": "除了勾選的物品與價值篩選之外，自動拾取地面上達到或高於此稀有度的物品。",
+  "pick_rarity_off": "關閉",
+  "pick_rarity_rare_plus": "稀有與傳奇",
+  "pick_rarity_unique_only": "僅限傳奇",
+  "diag_status_rarity": "稀有度",
+  "diag_status_value": "價值"
 }

@@ -156,5 +156,12 @@
   "diag_status_skipped": "ignoré",
   "diag_status_ticked": "coché",
   "diag_status_off_screen": "hors écran",
-  "overlay_state_left": "{state} (restants : {count})"
+  "overlay_state_left": "{state} (restants : {count})",
+  "pick_min_rarity": "Ramasser par rareté",
+  "pick_min_rarity_tip": "Ramasse automatiquement les objets au sol de cette rareté ou supérieure, en plus des objets cochés et du filtre de valeur.",
+  "pick_rarity_off": "Désactivé",
+  "pick_rarity_rare_plus": "Rare et Unique",
+  "pick_rarity_unique_only": "Unique uniquement",
+  "diag_status_rarity": "rareté",
+  "diag_status_value": "valeur"
 }

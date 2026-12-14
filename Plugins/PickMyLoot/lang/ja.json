@@ -156,5 +156,12 @@
   "diag_status_skipped": "スキップ済み",
   "diag_status_ticked": "チェック済み",
   "diag_status_off_screen": "画面外",
-  "overlay_state_left": "{state}（残り{count}個）"
+  "overlay_state_left": "{state}（残り{count}個）",
+  "pick_min_rarity": "レアリティで拾う",
+  "pick_min_rarity_tip": "チェックしたアイテムや価格フィルターに加えて、このレアリティ以上の地面アイテムを自動で拾います。",
+  "pick_rarity_off": "オフ",
+  "pick_rarity_rare_plus": "レア以上",
+  "pick_rarity_unique_only": "ユニークのみ",
+  "diag_status_rarity": "レアリティ",
+  "diag_status_value": "価格"
 }
